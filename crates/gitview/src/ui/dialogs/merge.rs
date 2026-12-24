@@ -4,15 +4,16 @@
 use std::sync::Arc;
 
 use gitview_core::{
-	Client,
+	Client, Error,
 	models::{MergeCommit, MergeInfo, MergeMethod, PullRequestStatus},
 };
 use wx_utils::{
-	add_ok_cancel_footer, build_ok_cancel_buttons, dialog_padding, show_error, show_warning,
+	add_ok_cancel_footer, build_ok_cancel_buttons, confirm, dialog_padding, show_error, show_warning,
 	tasks::{background_blocking, spawn_for},
 };
 use wxdragon::prelude::*;
 
+use super::sign_in::sign_in_again;
 use crate::ui::notice;
 
 const MESSAGE_SIZE: Size = Size { width: 480, height: 120 };
@@ -26,7 +27,8 @@ struct MergeChoice {
 }
 
 /// Merges pull request `number` of `repo` (`owner/name`), after asking GitHub where it stands and
-/// the user how to merge it, then runs `done`. Says why instead when it can't be merged.
+/// the user how to merge it, then runs `done`. Says why instead when it can't be merged, and
+/// offers to sign in again and start over when that is for want of the `workflow` scope.
 pub fn merge_pull_request<P: WxWidget + WxEvtHandler + Copy + 'static>(
 	parent: P,
 	client: Arc<Client>,
@@ -58,9 +60,21 @@ pub fn merge_pull_request<P: WxWidget + WxEvtHandler + Copy + 'static>(
 			let (client, merge, commit) = (Arc::clone(&client), status.merge.clone(), choice.commit);
 			background_blocking(move || client.merge_pull_request(&merge, choice.method, &commit)).await
 		};
-		if let Err(error) = merged {
-			notice::error(&parent, error, "Could Not Merge");
-			return;
+		match merged {
+			Ok(()) => {}
+			Err(Error::NeedsWorkflowAccess(reason)) => {
+				let question = format!(
+					"Merging this pull request needs a permission Gitview didn't ask for when you signed in. Sign in again to grant it?\n\nGitHub's reason: {reason}"
+				);
+				if confirm(&parent, question, TITLE) && sign_in_again(&parent, &client) {
+					merge_pull_request(parent, client, repo, number, done);
+				}
+				return;
+			}
+			Err(error) => {
+				notice::error(&parent, error, "Could Not Merge");
+				return;
+			}
 		}
 		if choice.delete_branch {
 			let branch = status.merge.head_branch.clone();

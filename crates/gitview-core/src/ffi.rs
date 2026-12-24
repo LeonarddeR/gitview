@@ -33,6 +33,9 @@ pub enum GitviewError {
 	/// The sign-in lacks the `user` scope that editing the profile takes.
 	#[error("the sign-in does not allow editing your profile")]
 	NeedsProfileAccess,
+	/// The sign-in lacks the `workflow` scope that merging changes to workflow files takes.
+	#[error("the sign-in does not allow merging changes to workflow files")]
+	NeedsWorkflowAccess,
 	#[error("sign-in was cancelled")]
 	Cancelled,
 	#[error("the sign-in code expired, try again")]
@@ -53,6 +56,7 @@ impl From<Error> for GitviewError {
 			Error::Unauthorized => Self::Unauthorized,
 			Error::Restricted(organization) => Self::Restricted { organization },
 			Error::NeedsProfileAccess => Self::NeedsProfileAccess,
+			Error::NeedsWorkflowAccess(_) => Self::NeedsWorkflowAccess,
 			Error::Cancelled => Self::Cancelled,
 			Error::CodeExpired => Self::CodeExpired,
 			Error::AccessDenied => Self::AccessDenied,
