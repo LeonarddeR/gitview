@@ -6,7 +6,7 @@ use gitview_core::{
 	models::{ChangedFile, ReviewThread},
 };
 
-use super::text::{comment_count, file_line, local_time, post_label, post_text};
+use super::text::{comment_count, count, file_line, local_time, post_label, post_text};
 
 /// The threads on each line of a view, by their index in the review's threads.
 pub type Placed = Vec<Vec<usize>>;
@@ -195,6 +195,14 @@ pub fn comment_rows(thread: &ReviewThread, off_line: bool) -> Vec<String> {
 		.collect()
 }
 
+/// Asks whether to discard a review holding `comments` pending comments.
+pub fn discard_question(comments: u64) -> String {
+	if comments == 0 {
+		return "Discard your review?".to_owned();
+	}
+	format!("Discard your review and its {}?", count(comments, "pending comment", "pending comments"))
+}
+
 #[cfg(test)]
 mod tests {
 	use gitview_core::{
@@ -203,8 +211,8 @@ mod tests {
 	};
 
 	use super::{
-		FileRow, RowKind, comment_rows, diff_text, file_rows, holds_range, plays_sound, selected_lines, snippets,
-		thread_line_after, thread_lines,
+		FileRow, RowKind, comment_rows, diff_text, discard_question, file_rows, holds_range, plays_sound,
+		selected_lines, snippets, thread_line_after, thread_lines,
 	};
 
 	const PATCH: &str = "@@ -10,3 +10,4 @@\n context\n-removed\n+added one\n+added two\n context end";
@@ -418,6 +426,13 @@ mod tests {
 		assert_eq!(thread_line_after(&placed, 2, true), None);
 		assert_eq!(thread_line_after(&placed, 1, false), None);
 		assert_eq!(thread_line_after(&[], 0, true), None);
+	}
+
+	#[test]
+	fn discarding_asks_with_the_number_of_comments() {
+		assert_eq!(discard_question(0), "Discard your review?");
+		assert_eq!(discard_question(1), "Discard your review and its 1 pending comment?");
+		assert_eq!(discard_question(3), "Discard your review and its 3 pending comments?");
 	}
 
 	#[test]

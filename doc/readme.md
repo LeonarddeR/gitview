@@ -100,14 +100,14 @@ The `Files...` button on a pull request's thread shows its changed files and the
 - The `Files` list (`Alt+F`) has a row for each changed file. A row says how the file changed and how many comments it has. A sound plays when you move to a row with an unresolved comment. It differs from the sound for lines.
 - The `Diff` box (`Alt+D`) shows the chosen file's changes as GitHub gives them. Lines starting with `+` were added, and lines starting with `-` were removed. A line starting with `@@` starts a part of the file. When GitHub gives no changes, as for a binary file, the box says so. A carriage return inside a line shows as `␍`.
 - A sound plays when the caret moves to a line with an unresolved comment.
-- The `Comments` list (`Alt+M`) shows the comments on the caret's line. It is unavailable on a line without comments. A thread's first comment says when the thread is resolved. When the thread covers more than one line, its first comment also says which lines. A comment on the whole file shows on the first line.
+- The `Comments` list (`Alt+M`) shows the comments on the caret's line. `Enter` on a comment shows it formatted. The list is unavailable on a line without comments. A thread's first comment says when the thread is resolved. When the thread covers more than one line, its first comment also says which lines. A comment on the whole file shows on the first line.
 - `Previous comment` (`Alt+P`) and `Next comment` (`Alt+N`) move the caret to the previous or next line with comments, and put the focus in the `Diff` box. Past the last one, Gitview says there are no more comments in this file.
 - `Comment...` (`Alt+C`) comments on the caret's line, or on the selected lines.
 - `Comment on file...` (`Alt+I`) comments on the whole file. It works on a changed file's row.
 - `Reply...` (`Alt+R`) replies to the chosen comment's thread.
 - `Resolve` (`Alt+S`) resolves the chosen comment's thread. On a resolved thread, the button is `Unresolve`.
 - `Delete` (`Alt+E`) deletes the chosen comment. It works on your own comments that your review hasn't sent yet.
-- `Submit review...` (`Alt+B`) sends your review with a summary, as a comment, an approval, or a request for changes. On your own pull request you can only comment. While your review holds comments, `Discard review` drops it and its comments.
+- `Submit review...` (`Alt+B`) sends your review with a summary, as a comment, an approval, or a request for changes. On your own pull request you can only comment. While your review holds comments, `Discard review` drops it and its comments. Gitview asks first.
 
 While a change saves, `Comment...`, `Comment on file...`, `Reply...`, `Resolve`, `Delete` and `Submit review...` are unavailable. If the focus was on one of them, it moves to the `Diff` box. After the change, Gitview loads the comments again. If the pull request changed in the meantime, the `Diff` box shows its new changes and Gitview says so.
 

@@ -9,20 +9,24 @@ use gitview_core::{
 	models::{ChangedFile, PullRequestReview, ReviewComment, ReviewEvent, ReviewThread},
 };
 use wx_utils::{
-	dialog_padding,
+	confirm, dialog_padding,
 	tasks::{background_blocking, spawn_for},
 };
 use wxdragon::prelude::*;
 
-use super::comment::{Ask, Mentions, SuggestionButton, show_comment_dialog};
+use super::{
+	comment::{Ask, Mentions, SuggestionButton, show_comment_dialog},
+	open_on_enter,
+	page::show_page,
+};
 use crate::ui::{
 	live, notice,
 	review::{
-		FileRow, Placed, RowKind, comment_rows, diff_text, file_rows, holds_range, line_of, plays_sound,
-		selected_lines, snippets, thread_line_after, thread_lines,
+		FileRow, Placed, RowKind, comment_rows, diff_text, discard_question, file_rows, holds_range, line_of,
+		plays_sound, selected_lines, snippets, thread_line_after, thread_lines,
 	},
 	sounds::{play_file_sound, play_line_sound},
-	text::count,
+	text::{body_html, count, local_time},
 };
 
 const LIST_SIZE: Size = Size { width: 300, height: 450 };
@@ -124,8 +128,8 @@ struct Window {
 /// How the user chose to finish their review.
 enum Submission {
 	Send(ReviewEvent, String),
-	/// Drops the pending review with this ID.
-	Discard(String),
+	/// Drops the pending review with this ID. The text is the summary typed so far.
+	Discard(String, String),
 }
 
 /// Loads pull request `number` of `repo` (`owner/name`)'s changed files and review threads, and
@@ -270,6 +274,10 @@ impl Window {
 		self.files.on_selection_changed(move |_| window.select_row());
 		let window = self.clone();
 		self.comments.on_selection_changed(move |_| window.set_buttons(&window.state.borrow()));
+		let window = self.clone();
+		open_on_enter(self.dialog, self.comments, move || window.open_comment());
+		let window = self.clone();
+		self.comments.on_item_double_clicked(move |_| window.open_comment());
 		let window = self.clone();
 		self.diff.on_key_up(move |event| {
 			window.read_caret();
@@ -428,6 +436,16 @@ impl Window {
 		self.read_caret();
 	}
 
+	/// Shows the selected comment formatted.
+	fn open_comment(&self) {
+		let Some(comment) = self.state.borrow().selected(self.comments).map(|(_, comment)| comment.clone()) else {
+			return;
+		};
+		let heading = format!("{} commented on {}", comment.author, local_time(&comment.created_at));
+		let meta = if comment.pending { "Pending" } else { "" };
+		show_page(&self.dialog, &heading, meta, &body_html(Some(&comment.html), None));
+	}
+
 	/// Asks for a comment on the selected lines and adds it.
 	fn comment(&self) {
 		let target = {
@@ -572,25 +590,23 @@ impl Window {
 
 	/// Asks how to finish the review, and sends or discards it.
 	fn submit(&self) {
-		self.finish_review(String::new());
+		self.finish_review("");
 	}
 
 	/// Asks how to finish the review, with `summary` to start its text, and sends or discards it.
 	/// When that fails, the window comes back with the summary.
-	fn finish_review(&self, summary: String) {
+	fn finish_review(&self, summary: &str) {
 		let review = Arc::clone(&self.state.borrow().review);
-		let Some(choice) = show_submit_dialog(&self.dialog, &review, &summary) else {
+		let Some(choice) = show_submit_dialog(&self.dialog, &review, summary) else {
 			return;
 		};
-		let summary = match &choice {
-			Submission::Send(_, body) => body.clone(),
-			Submission::Discard(_) => summary,
-		};
+		let (Submission::Send(_, summary) | Submission::Discard(_, summary)) = &choice;
+		let summary = summary.clone();
 		let write = move |client: &Client| match choice {
 			Submission::Send(event, body) => client.submit_review(&review, event, &body).map(|()| "Review submitted."),
-			Submission::Discard(id) => client.discard_review(&id).map(|()| "Review discarded."),
+			Submission::Discard(id, _) => client.discard_review(&id).map(|()| "Review discarded."),
 		};
-		self.change("Could Not Submit Review", write, move |window| window.finish_review(summary));
+		self.change("Could Not Submit Review", write, move |window| window.finish_review(&summary));
 	}
 
 	/// Asks for a comment with `ask`, starting from `text`, and saves it with `send`, which gets the
@@ -734,7 +750,12 @@ fn show_submit_dialog(parent: &dyn WxWidget, review: &PullRequestReview, summary
 	let submit_button = Button::builder(&dialog).with_id(ID_OK).with_label("&Submit review").build();
 	let discard = review.pending.as_ref().map(|pending| {
 		let button = Button::builder(&dialog).with_id(ID_DISCARD).with_label("&Discard review").build();
-		button.on_click(move |_| dialog.end_modal(ID_DISCARD));
+		let question = discard_question(pending.comments);
+		button.on_click(move |_| {
+			if confirm(&dialog, &question, "Discard Review") {
+				dialog.end_modal(ID_DISCARD);
+			}
+		});
 		(button, pending.id.clone())
 	});
 	let cancel_button = Button::builder(&dialog).with_id(ID_CANCEL).with_label("Cancel").build();
@@ -767,7 +788,7 @@ fn show_submit_dialog(parent: &dyn WxWidget, review: &PullRequestReview, summary
 			};
 			Some(Submission::Send(event, text.get_value()))
 		}
-		ID_DISCARD => discard.map(|(_, id)| Submission::Discard(id)),
+		ID_DISCARD => discard.map(|(_, id)| Submission::Discard(id, text.get_value())),
 		_ => None,
 	};
 	dialog.destroy();
