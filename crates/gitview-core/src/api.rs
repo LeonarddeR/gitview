@@ -272,6 +272,15 @@ struct MergeData {
 	merge_pull_request: Option<serde_json::Value>,
 }
 
+/// Whether GitHub merged the pull request, or the reason it gives for refusing.
+fn merge_outcome(response: GraphResponse<MergeData>) -> Result<(), Error> {
+	if response.data.and_then(|data| data.merge_pull_request).is_some() {
+		return Ok(());
+	}
+	let reason = response.errors.into_iter().next().map(|error| error.message);
+	Err(Error::Refused(reason.unwrap_or_else(|| "GitHub didn't merge the pull request.".to_owned())))
+}
+
 #[derive(Deserialize)]
 struct Owner {
 	login: String,
@@ -719,11 +728,7 @@ impl Client {
 			commit_body: commit.message.as_deref(),
 			author_email: commit.email.as_deref(),
 		};
-		let merged: MergeData = self.graphql(MERGE_MUTATION, MergeVariables { input }, "merge")?;
-		match merged.merge_pull_request {
-			Some(_) => Ok(()),
-			None => Err(Error::Refused("GitHub didn't merge the pull request.".to_owned())),
-		}
+		merge_outcome(self.ask_graphql(MERGE_MUTATION, MergeVariables { input }, "merge")?)
 	}
 
 	/// Deletes branch `branch` of `repo` (`owner/name`), as after merging it.
@@ -1014,16 +1019,26 @@ impl Client {
 	/// Asks GitHub's GraphQL API `query` with `variables`, for the `data` it answers with, or the
 	/// first error it gives instead. `what` names the query in the log.
 	fn graphql<D: DeserializeOwned>(&self, query: &str, variables: impl Serialize, what: &str) -> Result<D, Error> {
-		tracing::debug!(what, "asking GraphQL");
-		let response: GraphResponse<D> = self
-			.authorize(self.agent.post(format!("{API_URL}/graphql")))
-			.send_json(GraphRequest { query, variables })?
-			.body_mut()
-			.read_json()?;
+		let response: GraphResponse<D> = self.ask_graphql(query, variables, what)?;
 		response.data.ok_or_else(|| {
 			let message = response.errors.into_iter().next().map(|error| error.message);
 			Error::Graph(message.unwrap_or_else(|| format!("GitHub answered the {what} query with nothing")))
 		})
+	}
+
+	/// GitHub's whole answer to a GraphQL query, including any errors beside the data.
+	fn ask_graphql<D: DeserializeOwned>(
+		&self,
+		query: &str,
+		variables: impl Serialize,
+		what: &str,
+	) -> Result<GraphResponse<D>, Error> {
+		tracing::debug!(what, "asking GraphQL");
+		Ok(self
+			.authorize(self.agent.post(format!("{API_URL}/graphql")))
+			.send_json(GraphRequest { query, variables })?
+			.body_mut()
+			.read_json()?)
 	}
 
 	/// One page of a list at `path`, with where the next page is, as GitHub's `Link` header says,
@@ -1112,7 +1127,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-	use super::{query_value, restricting_organization};
+	use super::{GraphResponse, MergeData, merge_outcome, query_value, restricting_organization};
 
 	#[test]
 	fn a_query_value_keeps_only_unreserved_characters() {
@@ -1127,5 +1142,19 @@ mod tests {
 		assert_eq!(restricting_organization(restricted).as_deref(), Some("accessware"));
 		assert_eq!(restricting_organization(r#"{"message":"API rate limit exceeded"}"#), None);
 		assert_eq!(restricting_organization("not json"), None);
+	}
+
+	#[test]
+	fn a_refused_merge_says_why() {
+		let outcome = |answer: &str| {
+			let response: GraphResponse<MergeData> = serde_json::from_str(answer).unwrap();
+			merge_outcome(response).map_err(|error| error.to_string())
+		};
+		let refused = r#"{"data":{"mergePullRequest":null},"errors":[{"message":"The branch is out of date."}]}"#;
+		assert_eq!(outcome(refused), Err("The branch is out of date.".to_owned()));
+		let unexplained = r#"{"data":{"mergePullRequest":null}}"#;
+		assert_eq!(outcome(unexplained), Err("GitHub didn't merge the pull request.".to_owned()));
+		let merged = r#"{"data":{"mergePullRequest":{"pullRequest":{"merged":true}}}}"#;
+		assert_eq!(outcome(merged), Ok(()));
 	}
 }
