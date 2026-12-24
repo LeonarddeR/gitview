@@ -196,7 +196,8 @@ const COMMIT_ACTIVITY_QUERY: &str = "query($owner: String!, $name: String!, $oid
 /// What a pull request's state and its newest commit's checks look like in GraphQL.
 const PULL_REQUEST_STATUS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
 	repository(owner: $owner, name: $name) { viewerPermission mergeCommitAllowed squashMergeAllowed \
-	rebaseMergeAllowed pullRequest(number: $number) { id isDraft reviewDecision mergeable state title headRefName \
+	rebaseMergeAllowed viewerDefaultCommitEmail viewerPossibleCommitEmails \
+	pullRequest(number: $number) { id isDraft reviewDecision mergeable state title headRefName \
 	headRefOid isCrossRepository headRepositoryOwner { login } \
 	commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename \
 	... on CheckRun { name status conclusion startedAt completedAt detailsUrl } \
@@ -223,6 +224,8 @@ struct PullRequestHolder {
 	merge_commit_allowed: bool,
 	squash_merge_allowed: bool,
 	rebase_merge_allowed: bool,
+	viewer_default_commit_email: Option<String>,
+	viewer_possible_commit_emails: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -270,6 +273,16 @@ struct MergeInput<'a> {
 #[serde(rename_all = "camelCase")]
 struct MergeData {
 	merge_pull_request: Option<serde_json::Value>,
+}
+
+/// The addresses to choose a merge commit's email from, the default first, or none when `possible`
+/// leaves nothing to choose.
+fn commit_emails(mut possible: Vec<String>, default: Option<&str>) -> Vec<String> {
+	if possible.len() < 2 {
+		return Vec::new();
+	}
+	possible.sort_by_key(|email| Some(email.as_str()) != default);
+	possible
 }
 
 /// Whether GitHub merged the pull request, or the reason it gives for refusing.
@@ -680,6 +693,10 @@ impl Client {
 		.into_iter()
 		.filter_map(|(allowed, method)| allowed.then_some(method))
 		.collect();
+		let emails = commit_emails(
+			repository.viewer_possible_commit_emails.unwrap_or_default(),
+			repository.viewer_default_commit_email.as_deref(),
+		);
 		let Some(pull) = repository.pull_request else {
 			return Ok(PullRequestStatus::default());
 		};
@@ -699,6 +716,7 @@ impl Client {
 				open: pull.state == "OPEN",
 				allowed,
 				methods,
+				emails,
 				title: pull.title,
 				id: pull.id,
 				head_owner: pull.head_repository_owner.map(|owner| owner.login).unwrap_or_default(),
@@ -1127,7 +1145,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-	use super::{GraphResponse, MergeData, merge_outcome, query_value, restricting_organization};
+	use super::{GraphResponse, MergeData, commit_emails, merge_outcome, query_value, restricting_organization};
 
 	#[test]
 	fn a_query_value_keeps_only_unreserved_characters() {
@@ -1142,6 +1160,20 @@ mod tests {
 		assert_eq!(restricting_organization(restricted).as_deref(), Some("accessware"));
 		assert_eq!(restricting_organization(r#"{"message":"API rate limit exceeded"}"#), None);
 		assert_eq!(restricting_organization("not json"), None);
+	}
+
+	#[test]
+	fn a_commit_email_is_only_a_choice_between_several_the_default_first() {
+		let emails = |possible: &[&str], default| {
+			commit_emails(possible.iter().map(|&email| email.to_owned()).collect(), default)
+		};
+		assert_eq!(emails(&[], None), [""; 0]);
+		assert_eq!(emails(&["a@example.com"], Some("a@example.com")), [""; 0]);
+		assert_eq!(emails(&["a@example.com", "b@example.com"], None), ["a@example.com", "b@example.com"]);
+		assert_eq!(
+			emails(&["a@example.com", "b@example.com", "c@example.com"], Some("b@example.com")),
+			["b@example.com", "a@example.com", "c@example.com"]
+		);
 	}
 
 	#[test]

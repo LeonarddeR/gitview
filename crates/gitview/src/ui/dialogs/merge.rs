@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gitview_core::{
 	Client,
-	models::{Email, MergeCommit, MergeInfo, MergeMethod, PullRequestStatus},
+	models::{MergeCommit, MergeInfo, MergeMethod, PullRequestStatus},
 };
 use wx_utils::{
 	add_ok_cancel_footer, build_ok_cancel_buttons, dialog_padding, show_error, show_warning,
@@ -35,17 +35,11 @@ pub fn merge_pull_request<P: WxWidget + WxEvtHandler + Copy + 'static>(
 	done: impl FnOnce() + 'static,
 ) {
 	spawn_for(&parent, async move {
-		// Asked afresh, since it may have changed since the thread was opened. The addresses come
-		// at the same time; without them, the merge gets GitHub's choice of email.
-		let emails = {
-			let client = Arc::clone(&client);
-			background_blocking(move || client.emails())
-		};
+		// Asked afresh, since it may have changed since the thread was opened.
 		let status = {
 			let (client, repo) = (Arc::clone(&client), repo.clone());
 			background_blocking(move || client.pull_request_status(&repo, number)).await
 		};
-		let emails = commit_emails(emails.await.unwrap_or_default());
 		let status = match status {
 			Ok(status) => status,
 			Err(error) => {
@@ -57,7 +51,7 @@ pub fn merge_pull_request<P: WxWidget + WxEvtHandler + Copy + 'static>(
 			show_error(&parent, reason, TITLE);
 			return;
 		}
-		let Some(choice) = show_merge_dialog(&parent, number, &status.merge, &emails) else {
+		let Some(choice) = show_merge_dialog(&parent, number, &status.merge) else {
 			return;
 		};
 		let merged = {
@@ -81,13 +75,6 @@ pub fn merge_pull_request<P: WxWidget + WxEvtHandler + Copy + 'static>(
 		}
 		done();
 	});
-}
-
-/// The verified addresses a merge commit can be credited to, the primary one first.
-fn commit_emails(emails: Vec<Email>) -> Vec<String> {
-	let mut verified: Vec<Email> = emails.into_iter().filter(|email| email.verified).collect();
-	verified.sort_by_key(|email| !email.primary);
-	verified.into_iter().map(|email| email.email).collect()
 }
 
 /// Why the pull request can't be merged, or `None` when it can.
@@ -117,7 +104,7 @@ fn default_title(method: MergeMethod, number: u64, merge: &MergeInfo) -> String 
 }
 
 /// Asks how to merge, or `None` when the user cancels.
-fn show_merge_dialog(parent: &dyn WxWidget, number: u64, merge: &MergeInfo, emails: &[String]) -> Option<MergeChoice> {
+fn show_merge_dialog(parent: &dyn WxWidget, number: u64, merge: &MergeInfo) -> Option<MergeChoice> {
 	let dialog = Dialog::builder(parent, &format!("Merge Pull Request #{number}")).build();
 	let padding = dialog_padding(&dialog);
 	let methods = merge.methods.clone();
@@ -131,11 +118,10 @@ fn show_merge_dialog(parent: &dyn WxWidget, number: u64, merge: &MergeInfo, emai
 	let title = TextCtrl::builder(&dialog).with_value(&default_title(methods[0], number, merge)).build();
 	let message_label = StaticText::builder(&dialog).with_label("Commit m&essage (blank for GitHub's):").build();
 	let message = TextCtrl::builder(&dialog).with_style(TextCtrlStyle::MultiLine).with_size(MESSAGE_SIZE).build();
-	// Only worth asking with more than one address to choose from.
-	let email = (emails.len() > 1).then(|| {
+	let email = (!merge.emails.is_empty()).then(|| {
 		let label = StaticText::builder(&dialog).with_label("Commit em&ail:").build();
 		let choice = Choice::builder(&dialog).build();
-		for address in emails {
+		for address in &merge.emails {
 			choice.append(address);
 		}
 		choice.set_selection(0);
@@ -199,7 +185,7 @@ fn show_merge_dialog(parent: &dyn WxWidget, number: u64, merge: &MergeInfo, emai
 			method_choice.get_selection().and_then(|index| methods.get(index as usize)).copied().unwrap_or(methods[0]);
 		let text = |control: TextCtrl| Some(control.get_value().trim().to_owned()).filter(|text| !text.is_empty());
 		let chosen_email =
-			email_choice.and_then(|choice| choice.get_selection()).and_then(|index| emails.get(index as usize));
+			email_choice.and_then(|choice| choice.get_selection()).and_then(|index| merge.emails.get(index as usize));
 		let commit = if method.makes_a_commit() {
 			MergeCommit { title: text(title), message: text(message), email: chosen_email.cloned() }
 		} else {
